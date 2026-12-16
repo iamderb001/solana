@@ -69,6 +69,17 @@ def test_alert_sent_once_with_contract_address(env):
     assert len(tg.sent) == 1
 
 
+def test_bot_alert_is_recorded_as_first_scan(env):
+    cfg, st, dex, rug, tg, sc, clock = env
+    cfg.telegram_chat_ids = ["-1001"]
+    m = make_market()
+    dex.found, dex.markets = {m.mint: "x"}, {m.mint: m}
+    rug.sec = {m.mint: make_sec()}
+    run(sc.run_cycle())
+    row = st.get_scan("-1001", m.mint)
+    assert row is not None and row["is_bot"] == 1 and row["mcap"] == m.mcap
+
+
 def test_blocked_token_never_alerts(env):
     cfg, st, dex, rug, tg, sc, clock = env
     m = make_market()
