@@ -29,6 +29,16 @@ CREATE TABLE IF NOT EXISTS checkpoints (
 );
 CREATE TABLE IF NOT EXISTS daily_stats (day TEXT, key TEXT, count INTEGER DEFAULT 0, PRIMARY KEY (day, key));
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS chats (chat_id TEXT PRIMARY KEY, title TEXT, type TEXT);
+CREATE TABLE IF NOT EXISTS scans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id TEXT, mint TEXT, symbol TEXT, name TEXT,
+    user_id TEXT, username TEXT, display TEXT, is_bot INTEGER DEFAULT 0,
+    ts REAL, price REAL, mcap REAL, liquidity REAL,
+    peak_mcap REAL, peak_ts REAL, min_mcap REAL, last_mcap REAL, last_price REAL,
+    last_liquidity REAL, last_ts REAL, moon_level REAL DEFAULT 0,
+    UNIQUE(chat_id, mint)
+);
+CREATE INDEX IF NOT EXISTS idx_scans_chat ON scans(chat_id, ts);
 """
 
 
@@ -137,3 +147,59 @@ class Storage:
     def set_meta(self, key: str, value: str) -> None:
         self.db.execute("INSERT OR REPLACE INTO meta (key,value) VALUES (?,?)", (key, value))
         self.db.commit()
+
+    # ---------------- chats ----------------
+    def upsert_chat(self, chat_id: str, title: str, ctype: str = "") -> None:
+        self.db.execute("INSERT INTO chats (chat_id,title,type) VALUES (?,?,?) "
+                        "ON CONFLICT(chat_id) DO UPDATE SET title=excluded.title, type=excluded.type",
+                        (str(chat_id), title or "", ctype))
+        self.db.commit()
+
+    def chat_title(self, chat_id: str) -> str:
+        r = self.db.execute("SELECT title FROM chats WHERE chat_id=?", (str(chat_id),)).fetchone()
+        return (r["title"] if r else "") or ""
+
+    # ---------------- scans (first scan of a coin in a chat) ----------------
+    def add_scan(self, chat_id, mint, symbol, name, user_id, username, display, is_bot, ts,
+                 price, mcap, liquidity) -> tuple[sqlite3.Row, bool]:
+        """Insert the first scan of (chat, mint). Returns (row, created). Later scans never overwrite it."""
+        cur = self.db.execute(
+            "INSERT OR IGNORE INTO scans (chat_id,mint,symbol,name,user_id,username,display,is_bot,ts,price,mcap,"
+            "liquidity,peak_mcap,peak_ts,min_mcap,last_mcap,last_price,last_liquidity,last_ts) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (str(chat_id), mint, symbol, name, str(user_id), username or "", display or "", int(is_bot), ts,
+             price, mcap, liquidity, mcap, ts, mcap, mcap, price, liquidity, ts))
+        self.db.commit()
+        return self.get_scan(chat_id, mint), cur.rowcount > 0
+
+    def get_scan(self, chat_id, mint) -> Optional[sqlite3.Row]:
+        return self.db.execute("SELECT * FROM scans WHERE chat_id=? AND mint=?", (str(chat_id), mint)).fetchone()
+
+    def active_scans(self, now: float, track_days: float) -> list[sqlite3.Row]:
+        return self.db.execute("SELECT * FROM scans WHERE ts>=?", (now - track_days * 86400,)).fetchall()
+
+    def update_scan_market(self, scan_id: int, mcap: float, price: float, liquidity: float, now: float,
+                           trust_peak: bool) -> None:
+        """Record the latest market data; the peak only advances when liquidity is real (anti fake-spike)."""
+        r = self.db.execute("SELECT peak_mcap, min_mcap FROM scans WHERE id=?", (scan_id,)).fetchone()
+        peak, peak_ts = r["peak_mcap"], None
+        if trust_peak and mcap > (peak or 0):
+            peak, peak_ts = mcap, now
+        low = min(r["min_mcap"] if r["min_mcap"] is not None else mcap, mcap)
+        self.db.execute(
+            "UPDATE scans SET last_mcap=?, last_price=?, last_liquidity=?, last_ts=?, peak_mcap=?, min_mcap=?, "
+            "peak_ts=COALESCE(?, peak_ts) WHERE id=?", (mcap, price, liquidity, now, peak, low, peak_ts, scan_id))
+
+    def set_moon_level(self, scan_id: int, level: float) -> None:
+        self.db.execute("UPDATE scans SET moon_level=? WHERE id=?", (level, scan_id))
+        self.db.commit()
+
+    def scans_for(self, chat_id, since_ts: Optional[float] = None, user_id: Optional[str] = None) -> list[sqlite3.Row]:
+        q, args = "SELECT * FROM scans WHERE chat_id=?", [str(chat_id)]
+        if since_ts is not None:
+            q += " AND ts>=?"
+            args.append(since_ts)
+        if user_id is not None:
+            q += " AND user_id=? AND is_bot=0"
+            args.append(str(user_id))
+        return self.db.execute(q + " ORDER BY ts DESC", args).fetchall()
