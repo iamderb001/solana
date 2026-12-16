@@ -117,6 +117,23 @@ class Config:
     checkpoints_minutes: list[int] = field(default_factory=lambda: [5, 60, 360, 1440])
     summary_hour_utc: int = 20
 
+    # --- Group commands, scans, flex cards ---
+    command_chat_ids: list[str] = field(default_factory=list)   # extra chats where commands / auto-scan work
+    admin_user_ids: list[str] = field(default_factory=list)     # may use the bot in private chat
+    auto_scan: bool = True
+    scan_user_cooldown: float = 5.0
+    max_cas_per_message: int = 3
+    bot_alerts_count_as_scans: bool = True
+    moon_multiples: list[float] = field(default_factory=lambda: [5.0, 10.0, 25.0, 50.0, 100.0])
+    moon_min_liquidity: float = 3_000.0
+    hit_multiple: float = 2.0
+    hr_min_age_minutes: float = 60.0
+    leaderboard_size: int = 10
+    leaderboard_sort: str = "peak"  # peak | current
+    scan_track_days: float = 30.0
+    monitor_interval: float = 60.0
+    bot_handle: str = ""
+
     log_level: str = "INFO"
 
     @classmethod
@@ -174,8 +191,28 @@ class Config:
             track_interval=_f("TRACK_INTERVAL_SECONDS", 45),
             checkpoints_minutes=cps or [5, 60, 360, 1440],
             summary_hour_utc=_i("SUMMARY_HOUR_UTC", 20) % 24,
+            command_chat_ids=_list("COMMAND_CHAT_IDS"),
+            admin_user_ids=_list("ADMIN_USER_IDS"),
+            auto_scan=_b("AUTO_SCAN", True),
+            scan_user_cooldown=_f("SCAN_USER_COOLDOWN_SECONDS", 5),
+            max_cas_per_message=_i("MAX_CAS_PER_MESSAGE", 3),
+            bot_alerts_count_as_scans=_b("BOT_ALERTS_COUNT_AS_SCANS", True),
+            moon_multiples=sorted({float(x) for x in _list("MOON_MULTIPLES", "5,10,25,50,100")
+                                   if x.replace(".", "", 1).isdigit()}) or [5.0],
+            moon_min_liquidity=_f("MOON_MIN_LIQUIDITY_USD", 3_000),
+            hit_multiple=_f("HIT_MULTIPLE", 2.0),
+            hr_min_age_minutes=_f("HR_MIN_AGE_MINUTES", 60),
+            leaderboard_size=_i("LEADERBOARD_SIZE", 10),
+            leaderboard_sort="current" if _env("LEADERBOARD_SORT", "peak").lower() == "current" else "peak",
+            scan_track_days=_f("SCAN_TRACK_DAYS", 30),
+            monitor_interval=_f("MONITOR_INTERVAL_SECONDS", 60),
+            bot_handle=_env("BOT_HANDLE"),
             log_level=_env("LOG_LEVEL", "INFO").upper(),
         )
+
+    @property
+    def allowed_chat_ids(self) -> set[str]:
+        return set(self.telegram_chat_ids) | set(self.command_chat_ids)
 
     def problems(self) -> list[str]:
         out = []
