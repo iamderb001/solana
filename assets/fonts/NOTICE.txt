@@ -1,0 +1,3 @@
+Fonts bundled for the PnL card renderer:
+- Poppins (Bold, Medium): SIL Open Font License 1.1, https://openfontlicense.org
+- DejaVu Sans Mono (Regular, Bold): Bitstream Vera / DejaVu free license, https://dejavu-fonts.github.io/License.html
