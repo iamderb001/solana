@@ -69,11 +69,23 @@ class Http:
             return None
         return None
 
-    async def post_json(self, url: str, payload: dict) -> tuple[int, Any]:
+    async def post_json(self, url: str, payload: dict, timeout: Optional[float] = None) -> tuple[int, Any]:
+        kw = {} if timeout is None else {"timeout": timeout}
         try:
-            r = await self.client.post(url, json=payload)
+            r = await self.client.post(url, json=payload, **kw)
         except httpx.HTTPError as e:
             log.warning("POST failed: %s", e.__class__.__name__)
+            return 0, None
+        try:
+            return r.status_code, r.json()
+        except ValueError:
+            return r.status_code, None
+
+    async def post_multipart(self, url: str, data: dict, files: dict, timeout: float = 60.0) -> tuple[int, Any]:
+        try:
+            r = await self.client.post(url, data=data, files=files, timeout=timeout)
+        except httpx.HTTPError as e:
+            log.warning("multipart POST failed: %s", e.__class__.__name__)
             return 0, None
         try:
             return r.status_code, r.json()
