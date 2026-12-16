@@ -137,3 +137,56 @@ def format_alert(d: Decision, first_alert=None) -> str:
     lines.append(links(m))
     lines.append("<i>Alert only, not financial advice. New Solana tokens are extremely risky and can rug at any time.</i>")
     return "\n".join(lines)
+
+
+def format_scan(d: Decision, first, created: bool, now: float, first_label: str) -> str:
+    """Reply for a pasted contract address (on-demand scan). `first` is the first-scan row for this group."""
+    from .pnlcard import fmt_ago, fmt_mult  # local import keeps Pillow out of the alert path
+    m, s, sc = d.market, d.security, d.score
+    lines = [f"🔎 <b>SCAN</b> · <b>{escape(m.name or m.symbol or 'Unknown')}</b> (${escape(m.symbol or '?')})", ""]
+    lines.append("📋 Contract address (tap to copy):")
+    lines.append(f"<code>{m.mint}</code>")
+    lines.append("")
+    age = m.age_minutes
+    lines.append(f"💰 MCap {fmt_usd(m.mcap)}{' (FDV)' if m.mcap_from_fdv else ''} · Price {fmt_price(m.price_usd)}")
+    lines.append(f"💧 Liquidity {fmt_usd(m.liquidity_usd)} · 24h Vol {fmt_usd(m.vol_h24)} · Age {fmt_age(age)}")
+    lines.append(f"🔄 1h: {m.buys_h1} buys / {m.sells_h1} sells · price {m.chg_h1:+.0f}% (5m {m.chg_m5:+.0f}%, 6h {m.chg_h6:+.0f}%)")
+
+    if s is None:
+        lines += ["", "❔ <b>Security data unavailable</b> (no RugCheck report yet). Treat with extra caution."]
+    else:
+        lines += ["", "🛡 <b>Holders &amp; contract</b>",
+                  f"Dev {fmt_pct(s.dev_pct)} · Top holder {fmt_pct(s.top_holder_pct)} · Top 10 {fmt_pct(s.top10_pct, 0)}",
+                  f"Bundled/insider {fmt_pct(s.insider_pct, 0)} · Holders {s.total_holders if s.total_holders is not None else 'n/a'}"]
+        auth = "revoked ✅" if not (s.mint_authority_active or s.freeze_authority_active) else (
+            "ACTIVE ⚠️ (" + ", ".join(n for n, on in (("mint", s.mint_authority_active),
+                                                    ("freeze", s.freeze_authority_active)) if on) + ")")
+        lp = "n/a" if s.lp_locked_pct is None else f"{s.lp_locked_pct:.0f}% locked/burned"
+        if m.dex_id == "pumpfun":
+            lp = "bonding curve (pre-migration)"
+        lines.append(f"Mint &amp; freeze authority: {auth} · LP: {lp}")
+        if sc:
+            lines.append(f"🎯 Score <b>{sc.total:.0f}/100</b> <i>(on-chain only)</i> · Legit {sc.legitimacy:.0f}/25 · "
+                         f"Momentum {sc.momentum:.0f}/20 · Liq {sc.liquidity:.0f}/5")
+        if d.blocked:
+            lines += ["", "⛔ <b>Fails the bot's safety rules</b>"] + [f"• {escape(t)}" for _, t in d.blocked[:5]]
+        elif d.tier == "TRADE":
+            lines += ["", f"🟢 <b>Meets trade-alert criteria</b> · {label_text(d.labels)}"]
+        elif d.tier == "WATCH":
+            lines += ["", "👀 <b>Watchlist-grade</b> · not a confirmed setup"]
+        else:
+            lines += ["", "⚪ Below the bot's alert threshold"]
+        shown = [escape(w) for w in d.warnings[:4]]
+        if shown:
+            lines += ["⚠️ " + w for w in shown]
+
+    lines.append("")
+    if created:
+        lines.append(f"🥇 <b>First scan in this group</b> locked in at {fmt_usd(first['mcap'])} mcap by {first_label}")
+    else:
+        ref = first["mcap"] or 0
+        mult = (m.mcap / ref) if ref else 0
+        lines.append(f"📌 First scanned by {first_label} {fmt_ago(now - first['ts'])} ago at {fmt_usd(ref)} "
+                     f"→ now {fmt_usd(m.mcap)} (<b>{fmt_mult(mult)}</b>)")
+    lines += ["", links(m), "<i>Not financial advice. New Solana tokens are extremely risky.</i>"]
+    return "\n".join(lines)
