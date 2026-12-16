@@ -32,21 +32,26 @@ class Decision:
 TIER_RANK = {None: 0, "WATCH": 1, "TRADE": 2}
 
 
-def evaluate(m: Market, s: Security, cfg: Config) -> Decision:
+def evaluate(m: Market, s: Security, cfg: Config, force_score: bool = False) -> Decision:
+    """force_score=True (used for member scans): always score, and report blocks instead of hiding the coin."""
     d = Decision(market=m, security=s)
 
     blocks = security_blocks(m, s, cfg)
     # In "flag" mode the market-cap range is advisory; everything else is a hard block.
     mf = market_filter(m, cfg)
     if mf and mf.code not in ("too_young",):
-        blocks.append((mf.code, mf.text))
+        if force_score:
+            d.warnings.append(f"Outside bot filters: {mf.text}")
+        else:
+            blocks.append((mf.code, mf.text))
     if blocks:
         d.blocked = blocks
-        return d
+        if not force_score:
+            return d
 
     sc, x = score_token(m, s, cfg)
     d.score, d.metrics = sc, x
-    d.warnings = list(sc.warnings)
+    d.warnings = d.warnings + list(sc.warnings)
     if cfg.outside_range_mode == "flag" and not (cfg.min_mcap <= m.mcap <= cfg.max_mcap):
         d.warnings.insert(0, f"Outside screening range (${cfg.min_mcap:,.0f} - ${cfg.max_mcap:,.0f})")
 
@@ -59,6 +64,8 @@ def evaluate(m: Market, s: Security, cfg: Config) -> Decision:
         d.labels.append("RUNNER")
         d.strategy_notes["RUNNER"] = why_b
 
+    if d.blocked:  # scored for display only; blocked coins never get a tier
+        return d
     if sc.total >= cfg.trade_min_score and d.labels:
         d.tier = "TRADE"
         d.strong = sc.total >= cfg.strong_min_score
