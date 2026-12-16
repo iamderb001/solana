@@ -8,12 +8,15 @@ import sys
 import time
 from datetime import datetime, timezone
 
+from bot.commands import MENU, CommandBot
 from bot.config import Config
 from bot.dexscreener import DexScreener
 from bot.geckoterminal import GeckoTerminal
 from bot.http import Http
 from bot.rugcheck import RugCheck
+from bot.scanmonitor import ScanMonitor
 from bot.scanner import Scanner
+from bot.scans import ScanService
 from bot.storage import Storage, utc_day
 from bot.summary import build_summary
 from bot.telegram import Telegram
@@ -54,6 +57,9 @@ async def main() -> int:
     tg = Telegram(http, cfg.telegram_token, cfg.telegram_chat_ids, cfg.dry_run)
     scanner = Scanner(cfg, storage, dex, gecko, rug, tg)
     tracker = Tracker(cfg, storage, dex)
+    handle_fn = lambda: cfg.bot_handle or tg.handle  # noqa: E731
+    commands = CommandBot(cfg, storage, tg, dex, ScanService(cfg, storage, dex, rug), handle_fn)
+    monitor = ScanMonitor(cfg, storage, tg, dex, handle_fn)
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -70,18 +76,23 @@ async def main() -> int:
             if await tg.send(build_summary(cfg, storage)):
                 storage.set_meta("last_summary_day", today)
 
+    await tg.init(MENU, storage.upsert_chat)
     log.info("Starting. data=%s db=%s dry_run=%s", cfg.data_dir, storage.path, cfg.dry_run)
     await tg.send(
         "🤖 <b>Solana alert bot started</b>\n"
         f"Range ${cfg.min_mcap:,.0f} - ${cfg.max_mcap:,.0f} · scan every {cfg.scan_interval:.0f}s · "
         f"max {cfg.max_alerts_per_hour} alerts/hour · daily summary {cfg.summary_hour_utc:02d}:00 UTC\n"
+        "Commands: /pnl /ga /hr /help · paste a contract address to scan it.\n"
         "Alerts only. This bot never trades.")
 
     tasks = [
         asyncio.create_task(supervise("scanner", scanner.run_cycle, cfg.scan_interval, stop)),
         asyncio.create_task(supervise("tracker", tracker.run_once, cfg.track_interval, stop)),
         asyncio.create_task(supervise("summary", summary_tick, 60, stop)),
+        asyncio.create_task(supervise("scan-monitor", monitor.run_once, cfg.monitor_interval, stop)),
     ]
+    if cfg.telegram_token:
+        tasks.append(asyncio.create_task(supervise("commands", commands.poll_once, 0.5, stop)))
     await stop.wait()
     log.info("Shutting down")
     for t in tasks:
