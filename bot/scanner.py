@@ -183,6 +183,10 @@ class Scanner:
                 continue
             self.st.add_alert(m.mint, m.symbol, m.name, now, d.tier, d.labels, d.total,
                               m.price_usd, m.mcap, m.liquidity_usd, first is not None)
+            if self.cfg.bot_alerts_count_as_scans:
+                for cid in self.cfg.telegram_chat_ids:
+                    self.st.add_scan(cid, m.mint, m.symbol, m.name, "bot", "", "Bot", True, now,
+                                     m.price_usd, m.mcap, m.liquidity_usd)
             key = "alerts_realert" if first is not None else ("alerts_trade" if d.tier == "TRADE" else "alerts_watch")
             self.st.incr_stat(key, 1, now)
             self.st.commit()
