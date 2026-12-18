@@ -1,4 +1,4 @@
-"""Telegram command handling: /pnl /ga /hr /help, plus auto-scan of pasted contract addresses."""
+"""Telegram command handling: /pnl /pnnl /ga /hr /help, plus auto-scan of pasted contract addresses."""
 from __future__ import annotations
 
 import asyncio
@@ -9,13 +9,15 @@ from typing import Callable
 from .config import Config
 from .groupstats import hitrate_text, leaderboard_text
 from .pnlcard import fmt_mult
-from .scans import Caller, ScanService, card_caption, card_for, extract_cas, is_pubkey, render_async
+from .scans import (Caller, ScanService, card_caption, card_for, extract_cas, is_pubkey, peak_caption,
+                    peak_card_for, render_async)
 from .storage import Storage
 
 log = logging.getLogger("commands")
 
 MENU = [
     ("pnl", "PnL card for a scanned coin: /pnl <contract>"),
+    ("pnnl", "Peak PnL card: highest point a coin reached since first scan: /pnnl <contract>"),
     ("ga", "Leaderboard of scanned tokens: /ga, /ga 7d, /ga me"),
     ("hr", "Group hit rate: /hr, /hr 7d, /hr me"),
     ("help", "Show all commands"),
@@ -25,6 +27,8 @@ HELP_TEXT = (
     "🤖 <b>Commands</b>\n\n"
     "/pnl &lt;contract&gt; · PnL card (image) for a coin scanned in this group. "
     "You can also reply to a message that contains the contract with /pnl\n"
+    "/pnnl &lt;contract&gt; · same card, but shows the <b>peak</b> the coin reached since it was first scanned, "
+    "not the current price (also works as a reply)\n"
     "/ga · leaderboard of this group's scanned tokens, ranked by gain since first scan\n"
     "/ga 7d · same, only tokens first scanned in the last 7 days (also 24h, 30d, all)\n"
     "/ga me · only the tokens you scanned first\n"
@@ -126,25 +130,26 @@ class CommandBot:
         elif cmd == "hr":
             await self.tg.send_to(chat_id, hitrate_text(self.cfg, self.st, chat_id, args, user_id,
                                                         caller.display, now), mid)
-        elif cmd == "pnl":
+        elif cmd in ("pnl", "pnnl"):
             if self._cooldown_ok(chat_id, user_id):
-                await self._pnl(chat_id, args, msg, mid)
+                await self._pnl(chat_id, args, msg, mid, peak=cmd == "pnnl")
 
     # ------------------------------------------------------------------ /pnl
-    async def _pnl(self, chat_id: str, args: list[str], msg: dict, mid) -> None:
+    async def _pnl(self, chat_id: str, args: list[str], msg: dict, mid, peak: bool = False) -> None:
+        name = "/pnnl" if peak else "/pnl"
         mint = next((a for a in args if is_pubkey(a)), None)
         if mint is None:
             replied = (msg.get("reply_to_message") or {})
             found = extract_cas((replied.get("text") or replied.get("caption") or ""))
             mint = found[0] if found else None
         if mint is None:
-            await self.tg.send_to(chat_id, "Usage: <code>/pnl &lt;contract address&gt;</code> "
-                                  "(or reply to a message containing the contract with /pnl)", mid)
+            await self.tg.send_to(chat_id, f"Usage: <code>{name} &lt;contract address&gt;</code> "
+                                  f"(or reply to a message containing the contract with {name})", mid)
             return
         row = self.st.get_scan(chat_id, mint)
         if row is None:
             await self.tg.send_to(chat_id, "Nobody has scanned that coin in this group yet. "
-                                  "Paste the contract address here to scan it first, then use /pnl.", mid)
+                                  f"Paste the contract address here to scan it first, then use {name}.", mid)
             return
         now = self.now()
         m = (await self.dex.get_markets([mint])).get(mint)
@@ -156,16 +161,18 @@ class CommandBot:
             self.st.commit()
             row = self.st.get_scan(chat_id, mint)
         mult = mcap_now / row["mcap"] if row["mcap"] else 1.0
-        card = card_for(row, mcap_now, now, self.handle_fn(), self.st.chat_title(chat_id))
+        group = self.st.chat_title(chat_id)
+        card = (peak_card_for(row, now, self.handle_fn(), group) if peak
+                else card_for(row, mcap_now, now, self.handle_fn(), group))
+        caption = peak_caption(row, now) if peak else card_caption(row, mult, now)
         try:
             png = await render_async(card)
         except Exception:
             log.exception("card render failed")
-            await self.tg.send_to(chat_id, f"${row['symbol']}: {fmt_mult(mult)} since first scan "
-                                  "(card could not be rendered).", mid)
+            await self.tg.send_to(chat_id, caption, mid)
             return
-        if not await self.tg.send_photo(chat_id, png, card_caption(row, mult, now), mid):
-            await self.tg.send_to(chat_id, card_caption(row, mult, now), mid)
+        if not await self.tg.send_photo(chat_id, png, caption, mid):
+            await self.tg.send_to(chat_id, caption, mid)
 
     # ------------------------------------------------------------------ auto-scan
     async def _auto_scan(self, chat: dict, user: dict, text: str, mid) -> None:
