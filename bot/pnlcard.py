@@ -9,6 +9,7 @@ import io
 import os
 import random
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Optional
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
@@ -31,6 +32,23 @@ class CardData:
     age_seconds: float     # time since first scan
     handle: str = "@AlertBot"
     rugged: bool = False   # liquidity collapsed
+    peak: bool = False     # peak card (/pnnl): mult and mcap_now are the highest seen since first scan
+
+
+AVATAR_PATH = os.path.join(os.path.dirname(FONT_DIR), "avatar.jpg")
+
+
+@lru_cache(maxsize=4)
+def _avatar(px: int) -> Optional[Image.Image]:
+    """The round avatar shown next to the bot handle, or None if assets/avatar.jpg is missing."""
+    try:
+        im = Image.open(AVATAR_PATH).convert("RGBA").resize((px, px), Image.LANCZOS)
+    except (OSError, ValueError):
+        return None
+    mask = Image.new("L", (px * 4, px * 4), 0)
+    ImageDraw.Draw(mask).ellipse([0, 0, px * 4 - 1, px * 4 - 1], fill=255)
+    im.putalpha(mask.resize((px, px), Image.LANCZOS))
+    return im
 
 
 def _font(name: str, size: float) -> ImageFont.FreeTypeFont:
@@ -204,7 +222,7 @@ def render_card(c: CardData) -> bytes:
 
     # top row: "SINCE SCAN" pill + bot handle
     pill_font = _font("DejaVuSansMono-Bold.ttf", 25)
-    label = "SINCE SCAN"
+    label = "PEAK SINCE SCAN" if c.peak else "SINCE SCAN"
     pw = _text_w(d, label, pill_font, 3) + 52 * S
     d.rounded_rectangle([x0, 176 * S, x0 + pw, 222 * S], radius=23 * S, outline=(235, 215, 190), width=2 * S)
     _draw_text(d, (x0 + 26 * S, 208 * S), label, pill_font, (245, 232, 214), spacing=3)
@@ -212,9 +230,17 @@ def render_card(c: CardData) -> bytes:
     hf = _font("Poppins-Medium.ttf", 31)
     handle = _trunc(c.handle, 22)
     hw = d.textlength(handle, font=hf)
-    ax = x1 - hw - 52 * S
-    d.ellipse([ax, 178 * S, ax + 42 * S, 220 * S], fill=GOLD_LIGHT, outline=(255, 240, 200), width=2 * S)
-    d.text((ax + 21 * S, 200 * S), "◎", font=_font("DejaVuSansMono-Bold.ttf", 24), fill=(104, 58, 8), anchor="mm")
+    av = 64 * S
+    ax, ay = x1 - hw - 82 * S, 167 * S
+    pic = _avatar(av)
+    if pic is not None:
+        img.alpha_composite(pic, (int(ax), int(ay)))
+        d = ImageDraw.Draw(img)
+        d.ellipse([ax, ay, ax + av, ay + av], outline=(255, 240, 200), width=2 * S)
+    else:
+        d.ellipse([ax, ay, ax + av, ay + av], fill=GOLD_LIGHT, outline=(255, 240, 200), width=2 * S)
+        d.text((ax + av / 2, ay + av / 2), "◎", font=_font("DejaVuSansMono-Bold.ttf", 32), fill=(104, 58, 8),
+               anchor="mm")
     d.text((x1, 208 * S), handle, font=hf, fill=(250, 238, 220), anchor="rs")
 
     # ticker (left) and caller · group (right); both shrink to fit, never overlap
@@ -257,7 +283,7 @@ def render_card(c: CardData) -> bytes:
     mf = _font("DejaVuSansMono-Bold.ttf", 31)
     rf = _font("DejaVuSansMono.ttf", 31)
     x = x0 + 52 * S
-    for txt, font, fill in (("now ", rf, MUTED), (fmt_mult(c.mult), mf, (255, 255, 255)),
+    for txt, font, fill in (("peak " if c.peak else "now ", rf, MUTED), (fmt_mult(c.mult), mf, (255, 255, 255)),
                             ("  ·  scanned ", rf, MUTED), (fmt_ago(c.age_seconds), mf, (255, 255, 255)),
                             (" ago", rf, MUTED)):
         d.text((x, 618 * S), txt, font=font, fill=fill, anchor="ls")
@@ -269,7 +295,7 @@ def render_card(c: CardData) -> bytes:
     vf = _font("Poppins-Bold.ttf", 52)
     mid = x0 + 400 * S
     _draw_text(d, (x0, 724 * S), "SCANNED AT", lf, MUTED, spacing=2)
-    _draw_text(d, (mid, 724 * S), "NOW", lf, MUTED, spacing=2)
+    _draw_text(d, (mid, 724 * S), "PEAK" if c.peak else "NOW", lf, MUTED, spacing=2)
     d.text((x0, 786 * S), fmt_usd(c.mcap_then), font=vf, fill=(255, 255, 255), anchor="ls")
     d.text((mid, 786 * S), fmt_usd(c.mcap_now), font=vf, fill=(255, 255, 255), anchor="ls")
 
