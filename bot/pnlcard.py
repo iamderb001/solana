@@ -40,7 +40,7 @@ AVATAR_PATH = os.path.join(os.path.dirname(FONT_DIR), "avatar.jpg")
 
 @lru_cache(maxsize=4)
 def _avatar(px: int) -> Optional[Image.Image]:
-    """The round avatar shown next to the bot handle, or None if assets/avatar.jpg is missing."""
+    """The round picture that replaces the big coin, or None if assets/avatar.jpg is missing."""
     try:
         im = Image.open(AVATAR_PATH).convert("RGBA").resize((px, px), Image.LANCZOS)
     except (OSError, ValueError):
@@ -167,6 +167,18 @@ def _art(img: Image.Image, up: bool) -> Image.Image:
                                  fill=(255, 190, 80, 95) if up else (255, 110, 90, 80))
     img = Image.alpha_composite(img, glow.filter(ImageFilter.GaussianBlur(70 * S)))
 
+    portrait = _avatar(2 * R)
+    if portrait is not None:
+        circle = Image.new("L", (2 * R, 2 * R), 0)
+        ImageDraw.Draw(circle).ellipse([0, 0, 2 * R - 1, 2 * R - 1], fill=255)
+        shadow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        shadow.paste((0, 0, 0, 120), (cx - R + 14 * S, cy - R + 24 * S), circle)
+        img = Image.alpha_composite(img, shadow.filter(ImageFilter.GaussianBlur(18 * S)))
+        layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        layer.paste(portrait, (cx - R, cy - R), portrait)
+        ImageDraw.Draw(layer).ellipse([cx - R, cy - R, cx + R, cy + R], outline=(255, 232, 170, 255), width=6 * S)
+        return Image.alpha_composite(img, layer)
+
     # coin body: radial gold gradient
     d = 2 * R
     mask = Image.radial_gradient("L").resize((d, d), Image.BICUBIC)
@@ -230,17 +242,9 @@ def render_card(c: CardData) -> bytes:
     hf = _font("Poppins-Medium.ttf", 31)
     handle = _trunc(c.handle, 22)
     hw = d.textlength(handle, font=hf)
-    av = 64 * S
-    ax, ay = x1 - hw - 82 * S, 167 * S
-    pic = _avatar(av)
-    if pic is not None:
-        img.alpha_composite(pic, (int(ax), int(ay)))
-        d = ImageDraw.Draw(img)
-        d.ellipse([ax, ay, ax + av, ay + av], outline=(255, 240, 200), width=2 * S)
-    else:
-        d.ellipse([ax, ay, ax + av, ay + av], fill=GOLD_LIGHT, outline=(255, 240, 200), width=2 * S)
-        d.text((ax + av / 2, ay + av / 2), "◎", font=_font("DejaVuSansMono-Bold.ttf", 32), fill=(104, 58, 8),
-               anchor="mm")
+    ax = x1 - hw - 52 * S
+    d.ellipse([ax, 178 * S, ax + 42 * S, 220 * S], fill=GOLD_LIGHT, outline=(255, 240, 200), width=2 * S)
+    d.text((ax + 21 * S, 200 * S), "◎", font=_font("DejaVuSansMono-Bold.ttf", 24), fill=(104, 58, 8), anchor="mm")
     d.text((x1, 208 * S), handle, font=hf, fill=(250, 238, 220), anchor="rs")
 
     # ticker (left) and caller · group (right); both shrink to fit, never overlap
