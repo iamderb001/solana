@@ -82,6 +82,25 @@ def card_for(row, mcap_now: float, now: float, handle: str, group: str) -> CardD
                     mcap_now=mcap_now, age_seconds=now - row["ts"], handle=handle, rugged=liquidity_gone(row))
 
 
+def peak_card_for(row, now: float, handle: str, group: str) -> CardData:
+    """Card of the highest market cap recorded since the first scan (never below the scan itself)."""
+    peak = max(row["peak_mcap"] or 0, row["mcap"])
+    card = card_for(row, peak, now, handle, group)
+    card.peak = True
+    return card
+
+
+def peak_caption(row, now: float) -> str:
+    peak = max(row["peak_mcap"] or 0, row["mcap"])
+    mult = peak / row["mcap"] if row["mcap"] else 1.0
+    when = ""
+    if row["peak_ts"] and peak > row["mcap"]:
+        when = f" · reached {fmt_ago(max(0, row['peak_ts'] - row['ts']))} after the scan"
+    return (f"<b>${escape(row['symbol'] or '?')}</b> · peak <b>{fmt_mult(mult)}</b> since first scan by "
+            f"{escape(who(row))}{when}\n"
+            f"{fmt_usd(row['mcap'])} → {fmt_usd(peak)}\n<code>{row['mint']}</code>")
+
+
 def card_caption(row, mult: float, now: float) -> str:
     return (f"<b>${escape(row['symbol'] or '?')}</b> · <b>{fmt_mult(mult)}</b> since first scan by "
             f"{escape(who(row))} · {fmt_ago(now - row['ts'])} ago\n"
